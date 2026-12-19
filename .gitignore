@@ -1,0 +1,29 @@
+# secrets — never commit
+.env
+*.p8
+*.pem
+rsa_key*
+
+# local tools and generated files
+*.duckdb
+pending/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# mac and editors
+.DS_Store
+.vscode/
+.idea/
+
+# generated daily deliveries (rebuilt from the seed, sent by the daily_delivery workflow)
+data/generated/
+
+# built API package (scripts/build_api_package.sh)
+build/
+
+# a local delivery run leaves its manifest here; the real one is in the lake
+/_SUCCESS
+.vscode/
