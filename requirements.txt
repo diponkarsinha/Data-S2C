@@ -1,3 +1,6 @@
-azure-functions==1.26.0
-werkzeug==3.1.9
-markupsafe==3.0.4
+# Pinned packages for the source scripts and tests
+pyarrow==26.0.1
+pytest==9.2.0
+ruff==0.17.7
+azure-eventhub==5.15.1
+azure-identity==1.27.1
