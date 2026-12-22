@@ -18,8 +18,9 @@ __pycache__/
 .vscode/
 .idea/
 
-# generated daily deliveries (rebuilt from the seed, sent by the daily_delivery workflow)
-data/generated/
+# generated daily deliveries: made by scripts/generate_delivery.py, rebuilt any time from data/initial/ and the date
+data/generated/*
+!data/generated/README.md
 
 # built API package (scripts/build_api_package.sh)
 build/
