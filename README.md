@@ -22,11 +22,22 @@ In real life these come via SFTP, API or events; here, a Git push simulates a de
 | Reference | categories | CSV | Procurement excellence | On change |
 | Reference | savings_tracker | Excel | Category managers (manual) | Weekly |
 
+## How each source sends data
+
+| # | Source | How it sends data |
+|---|---|---|
+| 1 | SAP ERP | Files |
+| 2 | Ariba Contracts | Files |
+| 3 | Warehouse system (WMS) | Database: `dbo.goods_receipts`, built from SAP po_items by `scripts/sql_source.py` |
+| 4 | Ariba Sourcing | API: `GET /api/requests?page=n` from `api/ariba_requests/` |
+| 5 | Supplier risk agency | Stream: risk events to Event Hub by `scripts/send_risk_events.py` |
+| 6 | Reference lists | Files, made by people |
+
 ## Folders
 
-- `data/initial/`: first full delivery (history)
-- `data/incoming/`: new daily deliveries (picked up by the pipeline)
-- `data/generated/`: daily deltas built by the generator (not in git, rebuilt from the date)
+- [`data/initial/`](data/initial/README.md): first full delivery (history), one folder per source. See its README for which source is what.
+- [`data/generated/`](data/generated/README.md): daily files made by `scripts/generate_delivery.py`. Not stored in git; rebuilt from the date. See its README for the 5 files of a day.
+- `data/incoming/`: for a file delivered by hand. Watched by `scripts/ingest_files.py`, empty for now.
 
 ## Daily deltas and the scale test
 

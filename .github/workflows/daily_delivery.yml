@@ -1,0 +1,106 @@
+name: daily_delivery
+
+# The pretend company's heartbeat: every morning, make today's 5 files on the
+# GitHub runner and deliver them to the lake, then update the SQL source.
+# Nothing is committed: the files are made on the runner and thrown away.
+# "Run workflow" with a date and a number of days fills past days (a backfill).
+on:
+  schedule:
+    - cron: "0 5 * * *"   # 05:00 UTC every day
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "First delivery date, YYYYMMDD (empty = today, UTC)"
+        type: string
+        default: ""
+      days:
+        description: "Number of consecutive days"
+        type: number
+        default: 1
+      scale:
+        description: "Multiplier for the new PO lines a day (scale test)"
+        type: number
+        default: 1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ingest            # same group as ingest.yml: never two deliveries at once
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    # The schedule runs only when the repo variable DAILY_DELIVERY is on.
+    # A manual run always works.
+    if: github.event_name == 'workflow_dispatch' || vars.DAILY_DELIVERY == 'on'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AZCOPY_VERSION: "10.34.3"
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the tools
+        run: pip install -r requirements.txt
+
+      - name: Make the day's files (data/generated/, on the runner only)
+        env:
+          START: ${{ inputs.date }}
+          DAYS: ${{ inputs.days || 1 }}
+          SCALE: ${{ inputs.scale || 1 }}
+        run: |
+          START="${START:-$(date -u +%Y%m%d)}"
+          python scripts/generate_delivery.py --date "$START" --days "$DAYS" --scale "$SCALE"
+
+      - name: Log in to Azure (OIDC, no secret)
+        if: vars.LAKE_ACCOUNT != ''
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.INGEST_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Install AzCopy
+        if: vars.LAKE_ACCOUNT != ''
+        run: |
+          curl -fsSL -o azcopy.tgz "https://github.com/Azure/azure-storage-azcopy/releases/download/v${AZCOPY_VERSION}/azcopy_linux_amd64_${AZCOPY_VERSION}.tar.gz"
+          tar xzf azcopy.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/azcopy'
+          azcopy --version
+
+      # Without LAKE_ACCOUNT this is a dry run: it prints the plan and uploads nothing.
+      - name: Deliver to landing/
+        env:
+          AZCOPY_AUTO_LOGIN_TYPE: AZCLI
+          LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
+          DELIVER_DIR: data/generated
+        run: python scripts/ingest_files.py
+
+      # The mock SAP database changes with each delivery: goods receipts for the new PO lines.
+      - name: Open the SQL firewall for this runner
+        if: vars.SQL_SERVER != ''
+        env:
+          SQL_SERVER: ${{ vars.SQL_SERVER }}
+          RULE_NAME: gh-run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: scripts/sql_firewall.sh open
+
+      - name: Upsert goods receipts into the source database
+        if: vars.SQL_SERVER != ''
+        env:
+          SQL_SERVER: ${{ vars.SQL_SERVER }}
+        run: |
+          pip install mssql-python==1.19.0
+          python scripts/sql_source.py
+
+      - name: Close the SQL firewall for this runner
+        if: always() && vars.SQL_SERVER != ''
+        env:
+          SQL_SERVER: ${{ vars.SQL_SERVER }}
+          RULE_NAME: gh-run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: scripts/sql_firewall.sh close || echo "::warning::firewall rule not removed"
