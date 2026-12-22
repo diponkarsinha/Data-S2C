@@ -50,10 +50,13 @@ jobs:
           import sys, json; sys.path[:0] = ['.', '.python_packages/lib/site-packages']
           import azure.functions as func, function_app as fa
           fn = fa.get_requests.build().get_user_function()
-          get = lambda p: json.loads(fn(func.HttpRequest('GET', '/api/requests', params={'page': p}, body=b'')).get_body())
-          sizes = [len(get(str(p))['result']) for p in (1, 2, 3, 4)]
-          print('rows per page:', sizes)
-          assert sizes == [100, 100, 100, 0], sizes
+          get = lambda params: json.loads(fn(func.HttpRequest('GET', '/api/requests', params=params, body=b'')).get_body())
+          first = get({'page': '1'})
+          total = first['meta']['total']
+          print('total rows today:', total)
+          assert len(first['result']) == 100 and total >= 300, total
+          assert get({'page': str(total // 100 + 2)})['result'] == []
+          assert get({'updated_since': '2026-10-31'})['meta']['total'] <= total
           "
 
       - uses: actions/upload-artifact@v7.0.2

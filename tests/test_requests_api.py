@@ -54,3 +54,44 @@ def test_parse_page_ok(raw, expected):
 def test_parse_page_rejects_bad_values(raw):
     with pytest.raises(ValueError):
         parse_page(raw)
+
+
+# --- the API grows by itself: NEW_PER_DAY new requests per day after the seed day ---
+from datetime import date, timedelta
+
+from requests_api import NEW_PER_DAY, SEED_DAY, all_rows, parse_since, rows_for_day, updated_since
+
+
+def test_seed_day_is_just_the_seed(rows):
+    assert all_rows(rows, SEED_DAY) == rows
+
+
+def test_same_day_same_rows(rows):
+    day = date(2026, 11, 5)
+    assert rows_for_day(rows, day) == rows_for_day(rows, day)
+    assert rows_for_day(rows, day) != rows_for_day(rows, day + timedelta(days=1))
+
+
+def test_grows_every_day_with_unique_ids(rows):
+    week = all_rows(rows, SEED_DAY + timedelta(days=7))
+    assert len(week) == 300 + 7 * NEW_PER_DAY
+    assert len({r["request_id"] for r in week}) == len(week)
+    assert set(week[0]) == set(week[-1])  # new rows keep the same columns
+
+
+def test_updated_since_returns_only_new_rows(rows):
+    week = all_rows(rows, SEED_DAY + timedelta(days=7))
+    newest = updated_since(week, SEED_DAY + timedelta(days=7))
+    assert len(newest) == NEW_PER_DAY
+    assert updated_since(week, None) == week
+
+
+@pytest.mark.parametrize("raw,expected", [(None, None), ("", None), ("2026-11-01", date(2026, 11, 1))])
+def test_parse_since_ok(raw, expected):
+    assert parse_since(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["01-11-2026", "yesterday", "2026-13-01"])
+def test_parse_since_rejects_bad_values(raw):
+    with pytest.raises(ValueError):
+        parse_since(raw)
