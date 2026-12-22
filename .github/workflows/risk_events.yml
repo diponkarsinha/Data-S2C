@@ -1,0 +1,71 @@
+name: risk_events
+
+# Source 5, the supplier-risk stream: every hour, send a small batch of risk events
+# (versions v1, v2 and v3 mixed, a few resent on purpose) so the stream runs by itself.
+#
+# The schedule only runs when the repo variable RISK_STREAM is "on": off by default,
+# so nothing runs (or costs) outside a planned test week.
+# Until the repo variable EVENTHUB_NAMESPACE is set (Part B), it is a dry run:
+# the events are printed, nothing is sent.
+# "Run workflow" always runs, with your own count and number of resends.
+on:
+  schedule:
+    - cron: "17 * * * *" # every hour at minute 17 (off the busy :00)
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Events to send"
+        type: string
+        default: "20"
+      duplicates:
+        description: "How many of them to resend (dedupe test)"
+        type: string
+        default: "2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: risk-events # one batch at a time
+  cancel-in-progress: false
+
+jobs:
+  send:
+    if: github.event_name == 'workflow_dispatch' || vars.RISK_STREAM == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the tools
+        run: pip install -r requirements.txt
+
+      - name: Log in to Azure (OIDC, no secret)
+        if: vars.EVENTHUB_NAMESPACE != '' # skipped until Event Hubs exists: a dry run prints the events
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.INGEST_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      # The run number is the seed, so each hour sends different events,
+      # and any run can be repeated exactly with the same seed.
+      - name: Send risk events
+        env:
+          NAMESPACE: ${{ vars.EVENTHUB_NAMESPACE }}
+          COUNT: ${{ inputs.count || '20' }}
+          DUPLICATES: ${{ inputs.duplicates || '2' }}
+          SEED: ${{ github.run_number }}
+        run: |
+          if [ -n "$NAMESPACE" ]; then
+            python scripts/send_risk_events.py --count "$COUNT" --duplicates "$DUPLICATES" --seed "$SEED" --namespace "$NAMESPACE"
+          else
+            python scripts/send_risk_events.py --count "$COUNT" --duplicates "$DUPLICATES" --seed "$SEED" --dry-run
+          fi
