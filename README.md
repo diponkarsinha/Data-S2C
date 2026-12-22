@@ -94,7 +94,7 @@ All three log in with OIDC (no stored secret), using the repo variables `INGEST_
 Without the Azure variables they stay green as dry runs.
 
 Pinned packages: pyarrow 26.0.1, pytest 9.2.0, ruff 0.17.7, azure-eventhub 5.15.1, azure-identity 1.27.1
-(`requirements.txt`); azure-functions 1.26.0 for the API (`api/ariba_requests/requirements.txt`); AzCopy 10.34.3 in the workflows.
+(`requirements.txt`); azure-functions 1.23.0 for the API (`api/ariba_requests/requirements.txt`); AzCopy 10.34.3 in the workflows.
 
 ## Still to do
 
