@@ -1,40 +1,43 @@
 name: daily_delivery
 
-# The pretend company's heartbeat: every morning, make today's 5 files on the
-# GitHub runner and deliver them to the lake, then update the SQL source.
-# Nothing is committed: the files are made on the runner and thrown away.
-# "Run workflow" with a date and a number of days fills past days (a backfill).
+# Simulates the source systems' nightly export: generate the day's delta files
+# (scripts/generate_delivery.py, seeded by date, so a re-run sends the same bytes)
+# and deliver them to landing/ with a _SUCCESS manifest, like the ingest workflow.
+#
+# The schedule only delivers when the repo variable DAILY_DELIVERY is "on":
+# off by default, so nothing runs (or costs) outside a planned test week.
+# "Run workflow" always delivers: pick a date for a backfill, and a scale for the scale test.
+# Until the repo variable LAKE_ACCOUNT is set (Part B), it is a dry run: nothing is uploaded.
 on:
   schedule:
-    - cron: "0 5 * * *"   # 05:00 UTC every day
+    - cron: "0 5 * * *" # 05:00 UTC, one hour before the s2c_daily DAG
   workflow_dispatch:
     inputs:
       date:
-        description: "First delivery date, YYYYMMDD (empty = today, UTC)"
+        description: "First delivery date YYYYMMDD (empty = today, UTC)"
         type: string
         default: ""
       days:
         description: "Number of consecutive days"
-        type: number
-        default: 1
+        type: string
+        default: "1"
       scale:
-        description: "Multiplier for the new PO lines a day (scale test)"
-        type: number
-        default: 1
+        description: "Multiplier for the 40 new PO lines a day (scale test)"
+        type: string
+        default: "1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ingest            # same group as ingest.yml: never two deliveries at once
+  group: ingest # never overlaps a push delivery
   cancel-in-progress: false
 
 jobs:
   deliver:
-    # The schedule runs only when the repo variable DAILY_DELIVERY is on.
-    # A manual run always works.
     if: github.event_name == 'workflow_dispatch' || vars.DAILY_DELIVERY == 'on'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       id-token: write
       contents: read
@@ -47,20 +50,18 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install the tools
-        run: pip install -r requirements.txt
-
-      - name: Make the day's files (data/generated/, on the runner only)
+      - name: Generate the delivery
         env:
-          START: ${{ inputs.date }}
-          DAYS: ${{ inputs.days || 1 }}
-          SCALE: ${{ inputs.scale || 1 }}
+          DATE_IN: ${{ inputs.date }}
+          DAYS: ${{ inputs.days || '1' }}
+          SCALE: ${{ inputs.scale || '1' }}
         run: |
-          START="${START:-$(date -u +%Y%m%d)}"
-          python scripts/generate_delivery.py --date "$START" --days "$DAYS" --scale "$SCALE"
+          pip install -r requirements.txt
+          python scripts/generate_delivery.py --date "${DATE_IN:-$(date -u +%Y%m%d)}" --days "$DAYS" --scale "$SCALE"
+          find data/generated -type f -exec ls -l {} +
 
       - name: Log in to Azure (OIDC, no secret)
-        if: vars.LAKE_ACCOUNT != ''
+        if: vars.LAKE_ACCOUNT != '' # skipped until the lake exists: a dry run prints the plan
         uses: azure/login@v3.1.0
         with:
           client-id: ${{ vars.INGEST_CLIENT_ID }}
@@ -74,7 +75,13 @@ jobs:
           tar xzf azcopy.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/azcopy'
           azcopy --version
 
-      # Without LAKE_ACCOUNT this is a dry run: it prints the plan and uploads nothing.
+      # Only when the platform's lake firewall is on (repo variable LAKE_FIREWALL = on).
+      - name: Open the lake firewall for this runner
+        if: vars.LAKE_FIREWALL == 'on'
+        env:
+          LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
+        run: scripts/lake_firewall.sh open
+
       - name: Deliver to landing/
         env:
           AZCOPY_AUTO_LOGIN_TYPE: AZCLI
@@ -82,7 +89,13 @@ jobs:
           DELIVER_DIR: data/generated
         run: python scripts/ingest_files.py
 
-      # The mock SAP database changes with each delivery: goods receipts for the new PO lines.
+      - name: Close the lake firewall for this runner
+        if: always() && vars.LAKE_FIREWALL == 'on'
+        env:
+          LAKE_ACCOUNT: ${{ vars.LAKE_ACCOUNT }}
+        run: scripts/lake_firewall.sh close || echo "::warning::lake firewall rule not removed"
+
+      # Goods receipts for the new PO lines (MERGE: rows already there stay unchanged).
       - name: Open the SQL firewall for this runner
         if: vars.SQL_SERVER != ''
         env:
@@ -104,3 +117,10 @@ jobs:
           SQL_SERVER: ${{ vars.SQL_SERVER }}
           RULE_NAME: gh-run-${{ github.run_id }}-${{ github.run_attempt }}
         run: scripts/sql_firewall.sh close || echo "::warning::firewall rule not removed"
+
+      - name: Keep the delivered files as evidence
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: delivery-${{ github.run_id }}
+          path: data/generated/
+          retention-days: 30

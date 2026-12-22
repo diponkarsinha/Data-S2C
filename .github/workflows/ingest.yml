@@ -39,7 +39,7 @@ jobs:
           python-version: "3.12"
 
       - name: Log in to Azure (OIDC, no secret)
-        if: vars.LAKE_ACCOUNT != ''          # ← new: skip until the lake exists
+        if: vars.LAKE_ACCOUNT != '' # skipped until the lake exists
         uses: azure/login@v3.1.0
         with:
           client-id: ${{ vars.INGEST_CLIENT_ID }}
@@ -47,7 +47,7 @@ jobs:
           allow-no-subscriptions: true
 
       - name: Install AzCopy
-        if: vars.LAKE_ACCOUNT != ''          # ← new: skip until the lake exists
+        if: vars.LAKE_ACCOUNT != ''
         run: |
           curl -fsSL -o azcopy.tgz "https://github.com/Azure/azure-storage-azcopy/releases/download/v${AZCOPY_VERSION}/azcopy_linux_amd64_${AZCOPY_VERSION}.tar.gz"
           tar xzf azcopy.tgz --strip-components=1 -C /usr/local/bin --wildcards '*/azcopy'
