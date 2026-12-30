@@ -7,7 +7,7 @@ set -euo pipefail
 
 ACTION="${1:?open or close}"
 SERVER="${SQL_SERVER%%.*}"
-RG="${SQL_RESOURCE_GROUP:-rg-s2c-dev}"
+RG="${SQL_RESOURCE_GROUP:-rg-ps2c-dev}"
 RULE="${RULE_NAME:?set RULE_NAME, e.g. gh-run-<run id>}"
 
 case "$ACTION" in
